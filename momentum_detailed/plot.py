@@ -76,9 +76,36 @@ def build_spy_rsp_overlay(
         raise ValueError("No usable SPY/RSP prices loaded.")
 
     overall = _overall_breadth(breadth)
-    pressure = _h2b_pressure(h2b_events) if h2b_events is not None and not h2b_events.empty else pd.DataFrame()
+    pressure = (
+        _h2b_pressure(h2b_events, price_wide.index)
+        if h2b_events is not None and not h2b_events.empty else pd.DataFrame()
+    )
+    y0, y1 = _shade_y_bounds(price_wide)
 
     fig = make_subplots(specs=[[{"secondary_y": True}]])
+
+    if not overall.empty:
+        _add_bool_shading(
+            fig, overall["date"], overall["watchout"],
+            DEFAULT_COLORS["h3_watchout"], "H3 watchout", y0, y1,
+        )
+
+    if not pressure.empty:
+        _add_bool_shading(
+            fig, pressure["date"], pressure["h2b_pressure_high"],
+            DEFAULT_COLORS["h2b_pressure"], "H2B pressure high", y0, y1,
+        )
+
+    if s2_states is not None and not s2_states.empty:
+        s2 = s2_states.copy()
+        s2["date"] = pd.to_datetime(s2["date"]).dt.normalize()
+        for state, color, label in [
+            ("RISK_OFF", DEFAULT_COLORS["s2_risk_off"], "S2 risk off"),
+            ("CAUTION", DEFAULT_COLORS["s2_caution"], "S2 caution"),
+            ("RECOVERY", DEFAULT_COLORS["s2_recovery"], "S2 recovery"),
+        ]:
+            _add_bool_shading(fig, s2["date"], s2["s2_state"].eq(state), color, label, y0, y1)
+
     for ticker, color in [("SPY", "#111827"), ("RSP", "#2563eb")]:
         if ticker in price_wide.columns:
             fig.add_trace(
@@ -103,7 +130,6 @@ def build_spy_rsp_overlay(
             ),
             secondary_y=True,
         )
-        _add_bool_vrects(fig, overall["date"], overall["watchout"], DEFAULT_COLORS["h3_watchout"], "H3 watchout")
 
     if not pressure.empty:
         fig.add_trace(
@@ -115,23 +141,6 @@ def build_spy_rsp_overlay(
             ),
             secondary_y=True,
         )
-        _add_bool_vrects(
-            fig,
-            pressure["date"],
-            pressure["h2b_pressure_high"],
-            DEFAULT_COLORS["h2b_pressure"],
-            "H2B pressure high",
-        )
-
-    if s2_states is not None and not s2_states.empty:
-        s2 = s2_states.copy()
-        s2["date"] = pd.to_datetime(s2["date"]).dt.normalize()
-        for state, color, label in [
-            ("RISK_OFF", DEFAULT_COLORS["s2_risk_off"], "S2 risk off"),
-            ("CAUTION", DEFAULT_COLORS["s2_caution"], "S2 caution"),
-            ("RECOVERY", DEFAULT_COLORS["s2_recovery"], "S2 recovery"),
-        ]:
-            _add_bool_vrects(fig, s2["date"], s2["s2_state"].eq(state), color, label)
 
     fig.update_layout(
         title=title,
@@ -207,6 +216,14 @@ def _normalized_price_wide(prices: pd.DataFrame) -> pd.DataFrame:
     return wide.divide(first).multiply(100.0)
 
 
+def _shade_y_bounds(price_wide: pd.DataFrame) -> tuple[float, float]:
+    values = price_wide.to_numpy(dtype=float)
+    y_min = float(pd.Series(values.ravel()).dropna().min())
+    y_max = float(pd.Series(values.ravel()).dropna().max())
+    pad = max((y_max - y_min) * 0.03, 1.0)
+    return y_min - pad, y_max + pad
+
+
 def _overall_breadth(breadth: pd.DataFrame) -> pd.DataFrame:
     df = breadth.copy()
     df["date"] = pd.to_datetime(df["date"]).dt.normalize()
@@ -214,46 +231,47 @@ def _overall_breadth(breadth: pd.DataFrame) -> pd.DataFrame:
     return out.sort_values("date")
 
 
-def _h2b_pressure(events: pd.DataFrame) -> pd.DataFrame:
+def _h2b_pressure(events: pd.DataFrame, calendar: pd.Index) -> pd.DataFrame:
     df = events.copy()
     df["date"] = pd.to_datetime(df["date"]).dt.normalize()
-    out = df.groupby("date").size().rename("h2b_breakdown_count").reset_index().sort_values("date")
+    counts = df.groupby("date").size().rename("h2b_breakdown_count")
+    out = pd.DataFrame({"date": pd.to_datetime(calendar).normalize()})
+    out = out.merge(counts.reset_index(), on="date", how="left")
+    out["h2b_breakdown_count"] = out["h2b_breakdown_count"].fillna(0).astype(int)
     threshold = out["h2b_breakdown_count"].rolling(252, min_periods=126).quantile(0.80)
     out["h2b_breakdown_count_p80_252"] = threshold
     out["h2b_pressure_high"] = out["h2b_breakdown_count"] > threshold
     return out
 
 
-def _add_bool_vrects(fig: go.Figure, dates: pd.Series, mask: pd.Series, color: str, label: str) -> None:
+def _add_bool_shading(
+    fig: go.Figure,
+    dates: pd.Series,
+    mask: pd.Series,
+    color: str,
+    label: str,
+    y0: float,
+    y1: float,
+) -> None:
     ranges = _true_ranges(pd.to_datetime(dates).dt.normalize(), mask.fillna(False).astype(bool))
     if not ranges:
         return
-    existing = list(fig.layout.shapes) if fig.layout.shapes else []
-    existing.extend(
-        dict(
-            type="rect",
-            xref="x",
-            yref="paper",
-            x0=start,
-            x1=end,
-            y0=0,
-            y1=1,
-            fillcolor=color,
-            opacity=1.0,
-            layer="below",
-            line_width=0,
-        )
-        for start, end in ranges
-    )
-    fig.update_layout(shapes=existing)
+    x_values = []
+    y_values = []
+    for start, end in ranges:
+        x_values.extend([start, end, end, start, start, None])
+        y_values.extend([y0, y0, y1, y1, y0, None])
     fig.add_trace(
         go.Scatter(
-            x=[None],
-            y=[None],
-            mode="markers",
-            marker=dict(size=10, color=color),
+            x=x_values,
+            y=y_values,
+            mode="lines",
+            fill="toself",
+            fillcolor=color,
+            line=dict(width=0, color=color),
             name=label,
             showlegend=True,
+            hoverinfo="skip",
         ),
         secondary_y=False,
     )

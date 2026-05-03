@@ -241,6 +241,9 @@ overlays:
 - S2 state shading: risk-off, caution, and recovery regimes when `data/s2_states.parquet` exists
 - line overlays: normalized SPY/RSP price and S&P 900 `pct_state_ge2`
 
+All lines, bars, and shaded overlays are regular Plotly legend traces, so they
+can be switched on/off by clicking the legend.
+
 Use `--prices-input` with a parquet containing `date`/`datetime`,
 `ticker`/`symbol`, and `close` to avoid DB loading.
 
