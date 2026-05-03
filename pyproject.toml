@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "momentum-detailed"
+version = "0.1.0"
+description = "S&P 900 ticker-level momentum deceleration research with sector, industry, and overall reporting."
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "pandas",
+    "pyarrow",
+    "scipy",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+include = ["momentum_detailed*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
