@@ -8,6 +8,7 @@ def state_entry_events(
     states: pd.DataFrame,
     target_states: tuple[int, ...] = (2, 3),
     source_states: tuple[int, ...] = (0, 1),
+    event_type: str = "H2_STATE_2_3_ENTRY",
 ) -> pd.DataFrame:
     rows = []
     for _, group in states.sort_values(["ticker", "date"]).groupby("ticker", sort=False):
@@ -21,7 +22,7 @@ def state_entry_events(
     if not rows:
         return pd.DataFrame(columns=["date", "ticker", "sector", "industry", "state", "state_label", "event_type"])
     out = pd.concat(rows, ignore_index=True)
-    out["event_type"] = "H2_STATE_2_3_ENTRY"
+    out["event_type"] = event_type
     return out
 
 

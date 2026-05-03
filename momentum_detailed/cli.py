@@ -16,7 +16,15 @@ from .events import (
 )
 from .indicators import add_forward_returns, add_ticker_indicators
 from .io import load_sp900_bars
-from .reports import ensure_dirs, write_h1_report, write_h2_report, write_h3_report, write_summary
+from .reports import (
+    ensure_dirs,
+    write_h1_report,
+    write_h2_compare_report,
+    write_h2_report,
+    write_h3_report,
+    write_summary,
+)
+from .regime import load_s2_states
 from .states import compute_deceleration_states
 from .stats import event_study_table
 
@@ -27,6 +35,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--start", default="2000-01-01")
     parser.add_argument("--end", default=None)
     parser.add_argument("--output-dir", default=".")
+    parser.add_argument("--db-url", default=None, help="DB URL for S2 regime states. Defaults to REGIME_DB_URL or repo default.")
+    parser.add_argument("--s2-states-path", default=None, help="Parquet with date/datetime and S2 state columns; overrides DB S2 loading.")
     parser.add_argument("--bootstrap-samples", type=int, default=1000)
     parser.add_argument("--baseline-sample-size", type=int, default=5_000)
     parser.add_argument("--seed", type=int, default=42)
@@ -43,6 +53,8 @@ def main() -> None:
         start=args.start,
         end=args.end,
         output_dir=Path(args.output_dir),
+        db_url=args.db_url or RunConfig().db_url,
+        s2_states_path=args.s2_states_path,
         bootstrap_samples=args.bootstrap_samples,
         random_seed=args.seed,
         baseline_sample_size=args.baseline_sample_size,
@@ -50,12 +62,20 @@ def main() -> None:
     )
     root = cfg.output_dir
     ensure_dirs(root)
+    _remove_legacy_v1_outputs(root)
 
     print(f"Loading S&P 900 bars from {cfg.input_path}")
     bars = load_sp900_bars(cfg.input_path, cfg.start, cfg.end, tickers=args.tickers)
     if bars.empty:
         raise RuntimeError("No S&P 900 rows loaded for the requested filters.")
     print(f"Loaded {len(bars):,} rows, {bars['ticker'].nunique():,} tickers.")
+
+    print("Loading S2 regime states for matched baselines.")
+    s2_states = load_s2_states(cfg.start, cfg.end, cfg.db_url, cfg.s2_states_path)
+    if s2_states.empty:
+        print("No S2 states loaded; s2_matched baseline will be omitted.")
+    else:
+        print(f"Loaded {len(s2_states):,} S2 state rows.")
 
     print("Computing ticker indicators and deceleration states.")
     indicators = add_ticker_indicators(bars, asymmetry_mode=args.asymmetry_mode)
@@ -66,23 +86,46 @@ def main() -> None:
     h1_ticker = _h1_per_ticker(states, cfg.h1_max_lead_days)
     h1_group = _h1_by_group(h1_ticker)
 
-    print("Running H2 pooled state-entry event studies.")
-    h2_events = attach_event_forward_returns(state_entry_events(states), states, HORIZONS)
+    print("Running H2A pooled state-entry event studies.")
+    h2a_events = attach_event_forward_returns(
+        state_entry_events(
+            states,
+            target_states=(2, 3),
+            source_states=(0, 1),
+            event_type="H2A_STATE_2_3_ENTRY",
+        ),
+        states,
+        HORIZONS,
+    )
+    print("Running H2B pooled breakdown event studies.")
+    h2b_events = attach_event_forward_returns(
+        state_entry_events(
+            states,
+            target_states=(4,),
+            source_states=(2, 3),
+            event_type="H2B_STATE_4_BREAKDOWN",
+        ),
+        states,
+        HORIZONS,
+    )
     ticker_returns = states[
         ["date", "ticker", "sector", "industry", *[f"fwd_logret_{h}d" for h in HORIZONS]]
     ].copy()
-    h2_tables = _run_h2_by_group(h2_events, ticker_returns, cfg)
+    h2a_tables = _run_h2_by_group(h2a_events, ticker_returns, cfg, s2_states)
+    h2b_tables = _run_h2_by_group(h2b_events, ticker_returns, cfg, s2_states)
 
     print("Computing group breadth and H3 group watchout tests.")
     breadth = group_breadth(states)
     group_returns = group_forward_returns(states, HORIZONS)
     h3_events = watchout_flip_events(breadth, min_group_tickers=cfg.min_group_tickers)
-    h3_tables = _run_h3_by_group(h3_events, group_returns, cfg)
+    h3_tables = _run_h3_by_group(h3_events, group_returns, cfg, s2_states)
     latest_breadth = _latest_breadth_snapshot(breadth)
 
     print("Writing reports and artifacts.")
     write_h1_report(root, h1_ticker, h1_group)
-    write_h2_report(root, h2_tables)
+    write_h2_report(root, h2a_tables, title="H2A State-Entry Forward Returns", filename="H2A_state_entry_forward_returns.md")
+    write_h2_report(root, h2b_tables, title="H2B State-Breakdown Forward Returns", filename="H2B_state_breakdown_forward_returns.md")
+    write_h2_compare_report(root, h2a_tables, h2b_tables)
     write_h3_report(root, h3_tables, latest_breadth)
     meta = {
         "input_path": cfg.input_path,
@@ -91,8 +134,9 @@ def main() -> None:
         "date_min": str(bars["date"].min().date()),
         "date_max": str(bars["date"].max().date()),
     }
-    write_summary(root, meta, h1_group, h2_tables, h3_tables)
-    _write_artifacts(root, states, breadth, h1_ticker, h1_group, h2_events, h2_tables, h3_events, h3_tables)
+    write_summary(root, meta, h1_group, h2a_tables, h2b_tables, h3_tables)
+    (root / "reports" / "validation_summary_v2.md").write_text((root / "reports" / "validation_summary.md").read_text())
+    _write_artifacts(root, states, breadth, h1_ticker, h1_group, h2a_events, h2a_tables, h2b_events, h2b_tables, h3_events, h3_tables, s2_states)
     print(f"Wrote outputs under {root.resolve()}")
 
 
@@ -126,7 +170,12 @@ def _h1_agg(df: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def _run_h2_by_group(events: pd.DataFrame, all_returns: pd.DataFrame, cfg: RunConfig) -> pd.DataFrame:
+def _run_h2_by_group(
+    events: pd.DataFrame,
+    all_returns: pd.DataFrame,
+    cfg: RunConfig,
+    s2_states: pd.DataFrame | None,
+) -> pd.DataFrame:
     pieces = []
     for level, group, ev, ret in _iter_ticker_groups(events, all_returns):
         if ev.empty or ret.empty:
@@ -138,6 +187,7 @@ def _run_h2_by_group(events: pd.DataFrame, all_returns: pd.DataFrame, cfg: RunCo
             cfg.bootstrap_samples,
             cfg.random_seed,
             baseline_sample_size=cfg.baseline_sample_size,
+            s2_states=s2_states,
         )
         if not table.empty:
             table.insert(0, "group", group)
@@ -156,7 +206,12 @@ def _iter_ticker_groups(events: pd.DataFrame, all_returns: pd.DataFrame):
             yield level, str(value), ev, ret
 
 
-def _run_h3_by_group(events: pd.DataFrame, group_returns: pd.DataFrame, cfg: RunConfig) -> pd.DataFrame:
+def _run_h3_by_group(
+    events: pd.DataFrame,
+    group_returns: pd.DataFrame,
+    cfg: RunConfig,
+    s2_states: pd.DataFrame | None,
+) -> pd.DataFrame:
     pieces = []
     for (level, group), ret in group_returns.groupby(["level", "group"], observed=True):
         ev = events.loc[(events["level"] == level) & (events["group"] == group)].copy()
@@ -170,6 +225,7 @@ def _run_h3_by_group(events: pd.DataFrame, group_returns: pd.DataFrame, cfg: Run
             cfg.bootstrap_samples,
             cfg.random_seed,
             baseline_sample_size=cfg.baseline_sample_size,
+            s2_states=s2_states,
         )
         if not table.empty:
             table.insert(0, "group", group)
@@ -203,10 +259,13 @@ def _write_artifacts(
     breadth: pd.DataFrame,
     h1_ticker: pd.DataFrame,
     h1_group: pd.DataFrame,
-    h2_events: pd.DataFrame,
-    h2_tables: pd.DataFrame,
+    h2a_events: pd.DataFrame,
+    h2a_tables: pd.DataFrame,
+    h2b_events: pd.DataFrame,
+    h2b_tables: pd.DataFrame,
     h3_events: pd.DataFrame,
     h3_tables: pd.DataFrame,
+    s2_states: pd.DataFrame,
 ) -> None:
     data = root / "data"
     kw = dict(index=False, compression="zstd")
@@ -236,10 +295,25 @@ def _write_artifacts(
     breadth.to_parquet(data / "group_breadth.parquet", **kw)
     h1_ticker.to_parquet(data / "h1_per_ticker.parquet", **kw)
     h1_group.to_parquet(data / "h1_by_group.parquet", **kw)
-    h2_events.to_parquet(data / "h2_events.parquet", **kw)
-    h2_tables.to_parquet(data / "h2_event_study.parquet", **kw)
+    h2a_events.to_parquet(data / "h2a_events.parquet", **kw)
+    h2a_tables.to_parquet(data / "h2a_event_study.parquet", **kw)
+    h2b_events.to_parquet(data / "h2b_events.parquet", **kw)
+    h2b_tables.to_parquet(data / "h2b_event_study.parquet", **kw)
     h3_events.to_parquet(data / "h3_group_watchout_events.parquet", **kw)
     h3_tables.to_parquet(data / "h3_group_watchout_event_study.parquet", **kw)
+    if s2_states is not None and not s2_states.empty:
+        s2_states.to_parquet(data / "s2_states.parquet", **kw)
+
+
+def _remove_legacy_v1_outputs(root: Path) -> None:
+    for rel in [
+        "reports/H2_state_entry_forward_returns.md",
+        "data/h2_events.parquet",
+        "data/h2_event_study.parquet",
+    ]:
+        path = root / rel
+        if path.exists():
+            path.unlink()
 
 
 if __name__ == "__main__":

@@ -81,7 +81,12 @@ Full ticker-level detail is in `data/h1_per_ticker.parquet`.
     (root / "reports" / "H1_asymmetry_lead_time.md").write_text(text)
 
 
-def write_h2_report(root: Path, h2_tables: pd.DataFrame) -> None:
+def write_h2_report(
+    root: Path,
+    h2_tables: pd.DataFrame,
+    title: str = "H2 State-Entry Forward Returns",
+    filename: str = "H2_state_entry_forward_returns.md",
+) -> None:
     if h2_tables.empty:
         pass_grid = pd.DataFrame()
         med_grid = pd.DataFrame()
@@ -101,10 +106,11 @@ def write_h2_report(root: Path, h2_tables: pd.DataFrame) -> None:
         med_grid.columns = ["level", "group"] + [f"median_diff_{int(c)}d" for c in med_grid.columns[2:]]
 
     show_cols = [c for c in COMPARE_COLS if c in h2_tables.columns]
-    text = f"""# H2 State-Entry Forward Returns
+    text = f"""# {title}
 
-State-entry event: an individual ticker deteriorates from state 0/1 into state
-2/3. With this input, the state machine uses the precomputed Theil-Sen channel
+State event: an individual ticker transitions into the event's target state
+set from its source state set. H2A is 0/1 -> 2/3. H2B is 2/3 -> 4
+BREAKDOWN. With this input, the state machine uses the precomputed Theil-Sen channel
 when present: normalized `slope`, `upper_slope`, `lower_slope`, slope deltas,
 `ts_error`/`ts_10_error_var`, precomputed `efficiency_ratio_60`, `return_t_*`,
 and long-MA context. Events and baselines are pooled within each group. This is the granular
@@ -112,7 +118,9 @@ version of the original state test: do names that lose momentum have weaker
 subsequent returns, and where is that concentrated?
 
 Pass rule per horizon: `median_diff < 0`, median bootstrap CI fully below zero,
-and event 5th percentile worse than baseline 5th percentile.
+and event 5th percentile worse than baseline 5th percentile. Pass grids use
+the unconditional baseline for continuity; long-form tables also include
+date-matched and S2-matched baselines when S2 data is available.
 
 ## Pass Grid
 
@@ -126,7 +134,65 @@ and event 5th percentile worse than baseline 5th percentile.
 
 {md_table(h2_tables[show_cols] if show_cols else h2_tables, max_rows=120)}
 """
-    (root / "reports" / "H2_state_entry_forward_returns.md").write_text(text)
+    (root / "reports" / filename).write_text(text)
+
+
+def write_h2_compare_report(root: Path, h2a_tables: pd.DataFrame, h2b_tables: pd.DataFrame) -> None:
+    compare = pd.concat(
+        [
+            _overall_rows(h2a_tables, "H2A_STATE_2_3_ENTRY"),
+            _overall_rows(h2b_tables, "H2B_STATE_4_BREAKDOWN"),
+        ],
+        ignore_index=True,
+    )
+    pass_rows = []
+    for label, table in [("H2A_STATE_2_3_ENTRY", h2a_tables), ("H2B_STATE_4_BREAKDOWN", h2b_tables)]:
+        for horizon in [20, 60, 125]:
+            for baseline in ["unconditional", "date_matched", "s2_matched"]:
+                if table is not None and not table.empty:
+                    rows = table[
+                        (table["level"] == "overall")
+                        & (table["group"] == "S&P 900")
+                        & (table["horizon"] == horizon)
+                        & (table["baseline"] == baseline)
+                    ]
+                else:
+                    rows = pd.DataFrame()
+                passed = bearish_pass(rows, horizon=horizon) if not rows.empty else False
+                pass_rows.append({
+                    "event": label,
+                    "horizon": horizon,
+                    "baseline": baseline,
+                    "pass": passed,
+                    "n_event": int(rows["n_event"].iloc[0]) if not rows.empty else 0,
+                    "median_diff": rows["median_diff"].iloc[0] if not rows.empty else float("nan"),
+                    "event_p05": rows["event_p05"].iloc[0] if not rows.empty else float("nan"),
+                    "baseline_p05": rows["baseline_p05"].iloc[0] if not rows.empty else float("nan"),
+                })
+    text = f"""# H2 Compare Entry vs Breakdown
+
+H2A keeps the v1 event: state 0/1 -> 2/3. H2B adds the v2 breakdown event:
+state 2/3 -> 4. The comparison below shows the overall S&P 900 row for each
+event, horizon, and baseline.
+
+## Headline Pass Rows
+
+{md_table(pd.DataFrame(pass_rows))}
+
+## Overall S&P 900 Long Form
+
+{md_table(compare)}
+"""
+    (root / "reports" / "H2_compare_entry_vs_breakdown.md").write_text(text)
+
+
+def _overall_rows(table: pd.DataFrame, event: str) -> pd.DataFrame:
+    if table is None or table.empty:
+        return pd.DataFrame()
+    rows = table[(table["level"] == "overall") & (table["group"] == "S&P 900")].copy()
+    rows.insert(0, "event", event)
+    cols = ["event", *[c for c in COMPARE_COLS if c in rows.columns]]
+    return rows[cols]
 
 
 def write_h3_report(root: Path, h3_tables: pd.DataFrame, latest_breadth: pd.DataFrame) -> None:
@@ -164,9 +230,20 @@ before the group or market rolls over.
     (root / "reports" / "H3_group_breadth_watchout.md").write_text(text)
 
 
-def write_summary(root: Path, meta: dict[str, object], h1_group: pd.DataFrame, h2: pd.DataFrame, h3: pd.DataFrame) -> None:
-    h2_20 = _summary_pass_rate(h2, "H2", 20)
-    h3_20 = _summary_pass_rate(h3, "H3", 20)
+def write_summary(
+    root: Path,
+    meta: dict[str, object],
+    h1_group: pd.DataFrame,
+    h2a: pd.DataFrame,
+    h2b: pd.DataFrame,
+    h3: pd.DataFrame,
+) -> None:
+    pass_tables = []
+    for horizon in [20, 60, 125]:
+        for baseline in ["unconditional", "date_matched", "s2_matched"]:
+            pass_tables.append(_summary_pass_rate(h2a, "H2A", horizon, baseline))
+            pass_tables.append(_summary_pass_rate(h2b, "H2B", horizon, baseline))
+            pass_tables.append(_summary_pass_rate(h3, "H3", horizon, baseline))
     text = f"""# Momentum Deceleration Detail Summary
 
 Input: `{meta['input_path']}`
@@ -178,8 +255,11 @@ Date range: {meta['date_min']} to {meta['date_max']}
 Reports:
 
 - `H1_asymmetry_lead_time.md`
-- `H2_state_entry_forward_returns.md`
+- `H2A_state_entry_forward_returns.md`
+- `H2B_state_breakdown_forward_returns.md`
+- `H2_compare_entry_vs_breakdown.md`
 - `H3_group_breadth_watchout.md`
+- `validation_summary_v2.md`
 
 Artifacts:
 
@@ -187,27 +267,29 @@ Artifacts:
 - `data/group_breadth.parquet`
 - `data/h1_per_ticker.parquet`
 - `data/h1_by_group.parquet`
-- `data/h2_event_study.parquet`
+- `data/h2a_event_study.parquet`
+- `data/h2b_event_study.parquet`
 - `data/h3_group_watchout_event_study.parquet`
+- `data/s2_states.parquet`
 
 ## H1 Group Summary
 
 {md_table(h1_group)}
 
-## 20d Pass Counts
+## Pass Counts At 20d / 60d / 125d
 
-{md_table(pd.concat([h2_20, h3_20], ignore_index=True))}
+{md_table(pd.concat(pass_tables, ignore_index=True))}
 """
     (root / "reports" / "validation_summary.md").write_text(text)
 
 
-def _summary_pass_rate(table: pd.DataFrame, name: str, horizon: int) -> pd.DataFrame:
+def _summary_pass_rate(table: pd.DataFrame, name: str, horizon: int, baseline: str) -> pd.DataFrame:
     if table.empty:
-        return pd.DataFrame([{"hypothesis": name, "horizon": horizon, "groups": 0, "passes": 0}])
-    rows = table[(table["horizon"] == horizon) & (table["baseline"] == "unconditional")].copy()
+        return pd.DataFrame([{"hypothesis": name, "horizon": horizon, "baseline": baseline, "groups": 0, "passes": 0}])
+    rows = table[(table["horizon"] == horizon) & (table["baseline"] == baseline)].copy()
     if rows.empty:
-        return pd.DataFrame([{"hypothesis": name, "horizon": horizon, "groups": 0, "passes": 0}])
+        return pd.DataFrame([{"hypothesis": name, "horizon": horizon, "baseline": baseline, "groups": 0, "passes": 0}])
     rows["pass"] = rows.apply(lambda r: bearish_pass(pd.DataFrame([r]), horizon=horizon), axis=1)
     return pd.DataFrame(
-        [{"hypothesis": name, "horizon": horizon, "groups": len(rows), "passes": int(rows["pass"].sum())}]
+        [{"hypothesis": name, "horizon": horizon, "baseline": baseline, "groups": len(rows), "passes": int(rows["pass"].sum())}]
     )

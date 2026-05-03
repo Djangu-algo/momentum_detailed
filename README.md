@@ -30,10 +30,16 @@ follow within 60 trading days? If those precomputed columns are unavailable, the
 repo falls back to the original EMA-distance high/close slope test. Reports
 aggregate the per-ticker lead distributions by group.
 
-`H2`: ticker state-entry forward returns. For each ticker, deterioration from
-state 0/1 into state 2/3 is an event. Events are pooled within sector,
-industry, and overall, then compared with unconditional and month-matched
-baseline forward returns.
+`H2A`: ticker state-entry forward returns. For each ticker, deterioration from
+state 0/1 into state 2/3 is an event. This preserves the v1 event.
+
+`H2B`: ticker breakdown forward returns. For each ticker, transition from state
+2/3 into state 4 is an event. This tests whether the actual loss of long-term
+trend support carries the signal that H2A did not.
+
+H2A/H2B events are pooled within sector, industry, and overall, then compared
+with unconditional, month-matched, and S2-regime-matched baseline forward
+returns.
 
 `H3`: group deceleration-breadth watchout. A group-level watchout flips true
 when the fraction of tickers in state >= 2 is above its trailing 80th percentile
@@ -109,6 +115,18 @@ python -m momentum_detailed.cli \
   --output-dir .
 ```
 
+By default the CLI loads S2 states from the local Postgres table
+`s2_overlay_state` using `REGIME_DB_URL` or the repo default DB URL. To use a
+frozen S2 parquet instead:
+
+```bash
+python -m momentum_detailed.cli \
+  --start 2000-01-01 \
+  --input /mnt/h/results_indicators__test_2_indicators__at__2026-03-25.gzip \
+  --s2-states-path /home/denys/model_regimes_s/daily_regime_output_2026-03-25/s2_regime_history.parquet \
+  --output-dir .
+```
+
 Useful options:
 
 | Option | Default | Notes |
@@ -117,14 +135,19 @@ Useful options:
 | `--baseline-sample-size` | `5000` | Large baselines are sampled for bootstrap and rank tests, while full baseline counts and medians are still reported. Raise this for slower, tighter inference. |
 | `--asymmetry-mode` | `semantic` | Positive asymmetry means highs are degrading faster than closes. |
 | `--tickers` | none | Optional subset, useful for smoke runs. |
+| `--s2-states-path` | none | Optional S2 parquet override. Without it, S2 states are loaded from DB. |
+| `--db-url` | `REGIME_DB_URL` or repo default | DB URL used for S2 state loading. |
 
 ## Outputs
 
 Reports:
 
 - `reports/validation_summary.md`
+- `reports/validation_summary_v2.md`
 - `reports/H1_asymmetry_lead_time.md`
-- `reports/H2_state_entry_forward_returns.md`
+- `reports/H2A_state_entry_forward_returns.md`
+- `reports/H2B_state_breakdown_forward_returns.md`
+- `reports/H2_compare_entry_vs_breakdown.md`
 - `reports/H3_group_breadth_watchout.md`
 
 Artifacts:
@@ -133,10 +156,13 @@ Artifacts:
 - `data/group_breadth.parquet`
 - `data/h1_per_ticker.parquet`
 - `data/h1_by_group.parquet`
-- `data/h2_events.parquet`
-- `data/h2_event_study.parquet`
+- `data/h2a_events.parquet`
+- `data/h2a_event_study.parquet`
+- `data/h2b_events.parquet`
+- `data/h2b_event_study.parquet`
 - `data/h3_group_watchout_events.parquet`
 - `data/h3_group_watchout_event_study.parquet`
+- `data/s2_states.parquet`
 
 ## Tests
 

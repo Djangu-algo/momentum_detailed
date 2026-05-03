@@ -9,8 +9,11 @@ Date range: 2000-01-03 to 2026-02-20
 Reports:
 
 - `H1_asymmetry_lead_time.md`
-- `H2_state_entry_forward_returns.md`
+- `H2A_state_entry_forward_returns.md`
+- `H2B_state_breakdown_forward_returns.md`
+- `H2_compare_entry_vs_breakdown.md`
 - `H3_group_breadth_watchout.md`
+- `validation_summary_v2.md`
 
 Artifacts:
 
@@ -18,8 +21,10 @@ Artifacts:
 - `data/group_breadth.parquet`
 - `data/h1_per_ticker.parquet`
 - `data/h1_by_group.parquet`
-- `data/h2_event_study.parquet`
+- `data/h2a_event_study.parquet`
+- `data/h2b_event_study.parquet`
 - `data/h3_group_watchout_event_study.parquet`
+- `data/s2_states.parquet`
 
 ## H1 Group Summary
 
@@ -65,9 +70,34 @@ Artifacts:
 | sector   | Unknown                                        | 74        | 1031            | 8.5                          | 18.8611                  | 0.594595                    |
 | sector   | Utilities                                      | 91        | 1857            | 5.5                          | 17.5884                  | 0.56044                     |
 
-## 20d Pass Counts
+## Pass Counts At 20d / 60d / 125d
 
-| hypothesis | horizon | groups | passes |
-| ---------- | ------- | ------ | ------ |
-| H2         | 20      | 39     | 0      |
-| H3         | 20      | 38     | 1      |
+| hypothesis | horizon | baseline      | groups | passes |
+| ---------- | ------- | ------------- | ------ | ------ |
+| H2A        | 20      | unconditional | 39     | 0      |
+| H2B        | 20      | unconditional | 39     | 2      |
+| H3         | 20      | unconditional | 38     | 1      |
+| H2A        | 20      | date_matched  | 39     | 0      |
+| H2B        | 20      | date_matched  | 39     | 0      |
+| H3         | 20      | date_matched  | 38     | 0      |
+| H2A        | 20      | s2_matched    | 39     | 0      |
+| H2B        | 20      | s2_matched    | 39     | 0      |
+| H3         | 20      | s2_matched    | 38     | 0      |
+| H2A        | 60      | unconditional | 39     | 0      |
+| H2B        | 60      | unconditional | 39     | 1      |
+| H3         | 60      | unconditional | 38     | 0      |
+| H2A        | 60      | date_matched  | 39     | 0      |
+| H2B        | 60      | date_matched  | 39     | 0      |
+| H3         | 60      | date_matched  | 38     | 0      |
+| H2A        | 60      | s2_matched    | 39     | 0      |
+| H2B        | 60      | s2_matched    | 39     | 0      |
+| H3         | 60      | s2_matched    | 38     | 0      |
+| H2A        | 125     | unconditional | 39     | 0      |
+| H2B        | 125     | unconditional | 39     | 0      |
+| H3         | 125     | unconditional | 38     | 0      |
+| H2A        | 125     | date_matched  | 39     | 0      |
+| H2B        | 125     | date_matched  | 39     | 0      |
+| H3         | 125     | date_matched  | 38     | 0      |
+| H2A        | 125     | s2_matched    | 39     | 0      |
+| H2B        | 125     | s2_matched    | 39     | 0      |
+| H3         | 125     | s2_matched    | 38     | 0      |
