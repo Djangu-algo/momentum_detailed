@@ -223,6 +223,27 @@ This writes only:
 
 The daily extract commands can then run against those two files.
 
+## Plots
+
+Generate an interactive SPY/RSP overlay with shaded deceleration outputs:
+
+```bash
+python -m decel.plot spy-rsp \
+  --output ./plots/spy_rsp_decel_overlay.html \
+  --start 2000-01-01
+```
+
+By default this loads SPY/RSP prices from the local `pricehistory` DB table and
+overlays:
+
+- red shading: H3 overall S&P 900 watchout windows
+- orange shading: high H2B breakdown-pressure windows
+- S2 state shading: risk-off, caution, and recovery regimes when `data/s2_states.parquet` exists
+- line overlays: normalized SPY/RSP price and S&P 900 `pct_state_ge2`
+
+Use `--prices-input` with a parquet containing `date`/`datetime`,
+`ticker`/`symbol`, and `close` to avoid DB loading.
+
 ## Tests
 
 ```bash

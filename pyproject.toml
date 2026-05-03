@@ -11,6 +11,7 @@ dependencies = [
     "numpy",
     "pandas",
     "pyarrow",
+    "plotly",
     "scipy",
     "sqlalchemy",
     "psycopg2-binary",
