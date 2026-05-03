@@ -223,6 +223,9 @@ This writes only:
 
 The daily extract commands can then run against those two files.
 
+Detailed operational guidance is in
+`docs/daily_incremental_implementation.md`.
+
 ## Plots
 
 Generate an interactive SPY/RSP overlay with shaded deceleration outputs:
