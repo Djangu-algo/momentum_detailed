@@ -6,4 +6,5 @@ build/
 dist/
 *.egg-info/
 data/decel_states.parquet
+features/
 plots/

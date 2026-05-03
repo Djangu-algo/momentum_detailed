@@ -20,7 +20,7 @@ dependencies = [
 dev = ["pytest"]
 
 [tool.setuptools.packages.find]
-include = ["momentum_detailed*"]
+include = ["momentum_detailed*", "decel*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

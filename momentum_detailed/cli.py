@@ -5,17 +5,15 @@ from pathlib import Path
 
 import pandas as pd
 
+from .build import build_states, write_state_artifacts
 from .config import DEFAULT_INPUT, HORIZONS, RunConfig
 from .events import (
     attach_event_forward_returns,
-    group_breadth,
     group_forward_returns,
     h1_lead_times,
     state_entry_events,
     watchout_flip_events,
 )
-from .indicators import add_forward_returns, add_ticker_indicators
-from .io import load_sp900_bars
 from .reports import (
     ensure_dirs,
     write_h1_report,
@@ -25,7 +23,6 @@ from .reports import (
     write_summary,
 )
 from .regime import load_s2_states
-from .states import compute_deceleration_states
 from .stats import event_study_table
 
 
@@ -64,12 +61,6 @@ def main() -> None:
     ensure_dirs(root)
     _remove_legacy_v1_outputs(root)
 
-    print(f"Loading S&P 900 bars from {cfg.input_path}")
-    bars = load_sp900_bars(cfg.input_path, cfg.start, cfg.end, tickers=args.tickers)
-    if bars.empty:
-        raise RuntimeError("No S&P 900 rows loaded for the requested filters.")
-    print(f"Loaded {len(bars):,} rows, {bars['ticker'].nunique():,} tickers.")
-
     print("Loading S2 regime states for matched baselines.")
     s2_states = load_s2_states(cfg.start, cfg.end, cfg.db_url, cfg.s2_states_path)
     if s2_states.empty:
@@ -77,10 +68,15 @@ def main() -> None:
     else:
         print(f"Loaded {len(s2_states):,} S2 state rows.")
 
-    print("Computing ticker indicators and deceleration states.")
-    indicators = add_ticker_indicators(bars, asymmetry_mode=args.asymmetry_mode)
-    states = compute_deceleration_states(indicators)
-    states = add_forward_returns(states, HORIZONS)
+    build_result = build_states(
+        cfg,
+        tickers=args.tickers,
+        asymmetry_mode=args.asymmetry_mode,
+        include_forward_returns=True,
+    )
+    bars = build_result.bars
+    states = build_result.states
+    breadth = build_result.breadth
 
     print("Running H1 ticker lead-time tests.")
     h1_ticker = _h1_per_ticker(states, cfg.h1_max_lead_days)
@@ -114,8 +110,7 @@ def main() -> None:
     h2a_tables = _run_h2_by_group(h2a_events, ticker_returns, cfg, s2_states)
     h2b_tables = _run_h2_by_group(h2b_events, ticker_returns, cfg, s2_states)
 
-    print("Computing group breadth and H3 group watchout tests.")
-    breadth = group_breadth(states)
+    print("Computing H3 group watchout tests.")
     group_returns = group_forward_returns(states, HORIZONS)
     h3_events = watchout_flip_events(breadth, min_group_tickers=cfg.min_group_tickers)
     h3_tables = _run_h3_by_group(h3_events, group_returns, cfg, s2_states)
@@ -269,30 +264,7 @@ def _write_artifacts(
 ) -> None:
     data = root / "data"
     kw = dict(index=False, compression="zstd")
-    state_cols = [
-        "date", "ticker", "sector", "industry", "close", "volume", "ema125",
-        "d_close", "d_high", "slope_d_close_20", "slope_d_high_20",
-        "asymmetry", "er_60", "r2_60",
-        "slope", "upper_slope", "lower_slope", "ts_slope_norm",
-        "ts_upper_slope_norm", "ts_lower_slope_norm", "ts_slope_delta_20",
-        "ts_upper_slope_delta_20", "ts_asymmetry", "ts_error",
-        "ts_10_error_mean", "ts_10_error_var", "ts_error_var_p60_252",
-        "proportion_in_2_range", "proportion_in_2_range_p40_252",
-        "efficiency_ratio_60", "er_60_precomputed_p40_252",
-        "return_t_20", "return_t_60", "return_t_125", "return_t_200",
-        "pct_from_50d_ma", "pct_from_125d_ma", "pct_from_200d_ma",
-        "above_50d_ma", "above_125d_ma", "above_200d_ma",
-        "ma_20_above_50", "ma_50_above_200", "ma_bullish_aligned",
-        "ma_bearish_aligned", "strong_uptrend", "moderate_uptrend",
-        "strong_downtrend", "moderate_downtrend", "choppy",
-        "rolling_30_max_drawdown", "rolling_60_max_drawdown",
-        "rolling_90_max_drawdown", "rsi", "willr",
-        "state_feature_mode", "state", "state_label",
-        "is_distribution_day", "dist_day_count_25",
-        *[f"fwd_logret_{h}d" for h in HORIZONS],
-    ]
-    states[[c for c in state_cols if c in states.columns]].to_parquet(data / "decel_states.parquet", **kw)
-    breadth.to_parquet(data / "group_breadth.parquet", **kw)
+    write_state_artifacts(root, states, breadth)
     h1_ticker.to_parquet(data / "h1_per_ticker.parquet", **kw)
     h1_group.to_parquet(data / "h1_by_group.parquet", **kw)
     h2a_events.to_parquet(data / "h2a_events.parquet", **kw)

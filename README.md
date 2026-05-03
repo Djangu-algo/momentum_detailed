@@ -164,6 +164,65 @@ Artifacts:
 - `data/h3_group_watchout_event_study.parquet`
 - `data/s2_states.parquet`
 
+## Production Feature Extracts
+
+The validation reports are research outputs. The regime classifier and daily
+position-sizing path should consume compact feature extracts built from
+`data/decel_states.parquet` and `data/group_breadth.parquet`.
+
+Finding 1: one row per ticker per date with four columns:
+`date`, `ticker`, `h1_asymmetry`, `h1_asymmetry_z_60`.
+
+```bash
+python -m decel.extract h1-feature \
+  --states-input ./data/decel_states.parquet \
+  --output ./features/h1_asymmetry_feature.parquet
+```
+
+Finding 2: daily group watchout flags for the regime composite. Load this into
+the regime composite and use `watchout` as one input alongside the existing
+four-state regime output and credit features.
+
+```bash
+python -m decel.extract h3-watchout \
+  --breadth-input ./data/group_breadth.parquet \
+  --output ./features/h3_watchout_daily.parquet \
+  --levels overall sector industry
+```
+
+Finding 3: optional breakdown-bounce stock-day universe. This emits the event
+day plus the next `max_event_age_days - 1` trading rows for each state 2/3 -> 4
+breakdown. With `--max-event-age-days 5`, expect roughly five stock-days per
+entry event.
+
+```bash
+python -m decel.extract h2b-screen \
+  --states-input ./data/decel_states.parquet \
+  --output ./features/h2b_breakdown_screen.parquet \
+  --max-event-age-days 5
+```
+
+Generated feature files are ignored by git under `features/`.
+
+## Daily State Refresh
+
+For ongoing updates, you do not need the full validation event-study/reporting
+path. Refresh only the upstream artifacts needed by extraction:
+
+```bash
+python -m decel.build_states \
+  --start 2000-01-01 \
+  --input /mnt/h/results_indicators__test_2_indicators__at__2026-03-25.gzip \
+  --output-dir .
+```
+
+This writes only:
+
+- `data/decel_states.parquet`
+- `data/group_breadth.parquet`
+
+The daily extract commands can then run against those two files.
+
 ## Tests
 
 ```bash
